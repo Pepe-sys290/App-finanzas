@@ -231,17 +231,37 @@ function positions(){
 }
 
 /* ---------- Frases cuando te pasas del presupuesto ---------- */
+/* l = te pasas poco (menos del 20 % del presupuesto), h = te pasas mucho */
+const J=(l,h)=>({l,h});
 const JOKES={
-  'Ocio':['Te has pasado {x}. ¡Deja de salir de fiesta, disfrutón!','{x} de más en ocio. ¡Deja de invitar a la novia!','{x} por encima en ocio… Como se nota la novia, ¿eh?','Te has pasado {x}. Tu sofá te echa de menos y tu cartera también.'],
-  'Restaurante':['{x} de más en restaurantes. ¿Seguro que no sabes cocinar?','Te has pasado {x}. Tu nevera pregunta si todavía existe.','{x} por encima. Como se nota la novia, ¿eh?','{x} de más: eso ya no es una cena, es una inversión.'],
-  'Supermercado':['{x} de más en el súper. ¿Estás haciendo acopio para el invierno?','Te has pasado {x}: ese carrito tenía vida propia.'],
-  'Transporte':['{x} de más en transporte. ¿Vas a dar la vuelta al mundo?','Te has pasado {x}. Andar es gratis, dicen.'],
-  'Compras':['{x} de más en compras. El carrito se vacía, tu cartera también.','Te has pasado {x}. ¿Era necesario? ¿Seguro?'],
-  'Suscripciones':['{x} de más en suscripciones. ¿De verdad lo ves todo?'],
-  'Viajes':['{x} de más en viajes. ¡Qué vida, pero qué cartera!'],
-  'Salud':['{x} de más en salud. Cuídate, pero cuida también la cartera.'],
-  '_':['Te has pasado {x} en {cat}. Respira y vuelve al presupuesto.','{x} de más en {cat}. Tu yo de fin de mes quiere hablar contigo.','Alerta de gasto: {x} por encima en {cat}.']};
-function jokeFor(cat,over,seed){const L=JOKES[cat]||JOKES._;const i=seed==null?Math.floor(Math.random()*L.length):seed%L.length;return L[i].replace('{x}',eur(over)).replace('{cat}',cat)}
+  'Ocio':J(['Te has pasado {x}. Un caprichito, ¡pero ojo!','{x} de más en ocio. Todavía estás a tiempo de quedarte en casa.','Te has pasado {x}: una cerveza de más no hace daño… ¿o sí?','{x} por encima en ocio. ¡Deja de invitar a la novia!','Pequeño pasito: {x} de más. Que no se convierta en carrera.','{x} de más. El plan de sofá y manta es gratis, ¡pruébalo!'],
+          ['Te has pasado {x}. ¡Deja de salir de fiesta, disfrutón!','{x} por encima en ocio… Como se nota la novia, ¿eh?','¡{x} de más! Tu cartera pide auxilio y tu sofá también.','Te has pasado {x}. ¿Estás financiando tú solo la vida nocturna de la ciudad?','{x} de más en ocio. Hasta tu yo del lunes te mira mal.','¡{x}! Esto ya no es ocio, es un estilo de vida.','{x} de más. Tu cuenta pregunta: «¿otra vez de fiesta, disfrutón?»']),
+  'Restaurante':J(['{x} de más en restaurantes. Un postre de más tampoco es para tanto…','Te has pasado {x}. La cocina de casa te echa de menos.','Como se nota la novia, ¿eh? Son {x} de más.','{x} de más: ese café con tostada se te ha ido de las manos.','Te has pasado {x}. Hoy toca tupper.','{x} de más en restaurantes. Cena en casa y todos contentos.'],
+          ['{x} de más en restaurantes. ¿Seguro que no sabes cocinar?','Te has pasado {x}. Tu nevera pregunta si todavía existe.','{x} por encima: eso ya no es una cena, es una inversión.','¡{x} de más! Los restaurantes te conocen por tu nombre.','Te has pasado {x}. Hasta el camarero te saluda como a un socio.','{x} de más en restaurantes. ¿Vas a abrir uno o qué?','¡{x}! Como se nota la novia, ¿eh?']),
+  'Supermercado':J(['{x} de más en el súper. Algún antojo se coló en el carrito.','Te has pasado {x}: las ofertas siempre ganan.','{x} por encima. Ir con hambre al súper es un error clásico.','Te has pasado {x}. Esa bolsa de patatas no se justifica sola.','{x} de más en el súper. La lista de la compra existe: ¡úsala!','Pequeño exceso de {x}. El carrito tenía vida propia.'],
+          ['{x} de más en el súper. ¿Estás haciendo acopio para el invierno?','Te has pasado {x}: ese carrito tenía vida propia.','¡{x} de más! ¿Seguro que no has abierto un supermercado en casa?','Te has pasado {x}. La despensa está más llena que la cuenta.','{x} por encima. Esa compra daba para una semana… de un regimiento.','¡{x} de más en el súper! Compraste por si venía el apocalipsis.']),
+  'Transporte':J(['{x} de más en transporte. Un viaje extra y ya está.','Te has pasado {x}. A veces el taxi tienta demasiado.','{x} por encima. El gasolinazo se nota.','Te has pasado {x}. Andar es gratis, dicen.','{x} de más. ¿Y si probamos la bici?','Pequeño exceso de {x} sobre ruedas.'],
+          ['{x} de más en transporte. ¿Vas a dar la vuelta al mundo?','Te has pasado {x}. Tu coche tiene más vida social que tú.','¡{x} de más! Esto ya es un viaje en primera clase.','{x} por encima en transporte. La gasolinera te manda un abrazo.','Te has pasado {x}. ¿Te has comprado un cohete?','¡{x}! Con eso te comprabas un patinete eléctrico.']),
+  'Compras':J(['{x} de más en compras. Ese «solo miraba» se te fue de las manos.','Te has pasado {x}. El botón de «comprar» es peligroso.','{x} por encima. Un capricho, pero capricho al fin.','Te has pasado {x}. ¿Era necesario? ¿Seguro?','{x} de más en compras. Devolver también es una opción.','Pequeño exceso de {x}. Tu armario ya no cabe más.'],
+          ['{x} de más en compras. El carrito se vacía, tu cartera también.','Te has pasado {x}. ¡Las rebajas te ven venir!','¡{x} de más! Tu armario pide que pares.','{x} por encima en compras. De esas que ni te acuerdas.','Te has pasado {x}. El repartidor ya te saluda por tu nombre.','¡{x}! ¿Estás montando una tienda?']),
+  'Suscripciones':J(['{x} de más en suscripciones. Revisa cuál no usas.','Te has pasado {x}. Otra plataforma más y ya.','{x} por encima. Una suscripción olvidada sigue cobrando.','Pequeño exceso de {x}. Cancelar es gratis.'],
+          ['{x} de más en suscripciones. ¿De verdad lo ves todo?','Te has pasado {x}. Tienes más plataformas que horas libres.','¡{x} de más! Toca limpiar suscripciones.','{x} por encima. Tu tele necesita vacaciones.']),
+  'Viajes':J(['{x} de más en viajes. Un souvenir de más.','Te has pasado {x}. Valió la pena, seguro.','{x} por encima. Ese desayuno de hotel era caro.','Pequeño exceso de {x} de turista.'],
+          ['{x} de más en viajes. ¡Qué vida, pero qué cartera!','Te has pasado {x}. ¿Te quedas a vivir allí?','¡{x} de más! Tus maletas piden vacaciones.','{x} por encima. Menos Instagram y más ahorro.']),
+  'Salud':J(['{x} de más en salud. Cuidarse nunca es un mal gasto.','Te has pasado {x}. La salud primero, pero ojo a la cartera.','{x} por encima. Mejor prevenir… y presupuestar.','Pequeño exceso de {x}. Que sea el último.'],
+          ['{x} de más en salud. Cuídate, pero cuida también la cartera.','Te has pasado {x}. Revisa si hay opciones más baratas.','¡{x} de más! Ojalá sea el último susto.','{x} por encima. La salud no tiene precio, pero tu presupuesto sí.']),
+  '_':J(['Te has pasado {x} en {cat}. Respira y vuelve al presupuesto.','{x} de más en {cat}. Todavía estás a tiempo de corregir.','Pequeño exceso de {x} en {cat}.','Te has pasado {x} en {cat}. Un tropiezo lo tiene cualquiera.','{x} por encima en {cat}. Ojo con lo que queda de mes.'],
+        ['{x} de más en {cat}. Tu yo de fin de mes quiere hablar contigo.','Alerta de gasto: {x} por encima en {cat}.','¡{x} de más en {cat}! Hora de apretar el cinturón.','Te has pasado {x} en {cat}. El presupuesto ha dejado el chat.','{x} por encima en {cat}. Esto va a doler a fin de mes.','¡Código rojo en {cat}! {x} de más.'])};
+const JK='cc-jokes';
+function jokeMem(){try{return JSON.parse(localStorage.getItem(JK))||{}}catch(e){return{}}}
+function jokeSave(m){try{localStorage.setItem(JK,JSON.stringify(m))}catch(e){}}
+/* fresh=true: elige una frase nueva (distinta de la última de esa categoría); fresh=false: mantiene la de ese mes */
+function jokeFor(cat,over,budget,key,fresh){
+  const set=JOKES[cat]||JOKES._,tier=budget&&over/budget>=.2?'h':'l',L=set[tier];
+  const m=jokeMem();m.k=m.k||{};m.last=m.last||{};const kk=key+'|'+tier;let i=m.k[kk];
+  if(fresh||i==null||i>=L.length){let tries=0;do{i=Math.floor(Math.random()*L.length);tries++}while(L.length>1&&L[i]===m.last[cat]&&tries<30);m.k[kk]=i;m.last[cat]=L[i];jokeSave(m)}
+  return L[i].replace(/\{x\}/g,eur(over)).replace(/\{cat\}/g,cat)
+}
 function overBudget(cat,d){const b=S.cfg.budgets[cat];if(!b)return 0;const k=d.slice(0,7);const tot=monthTx(k).filter(t=>t.t==='e'&&t.cat===cat).reduce((s,t)=>s+t.amt,0);return tot>b?tot-b:0}
 function bigToast(m){const t=document.createElement('div');t.className='toast big';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),5200)}
 
@@ -325,7 +345,7 @@ function catBars(list,budgetsOn){
   const rows=byCat(list);if(!rows.length)return`<div class="empty">Aún no hay gastos en este periodo.</div>`;
   const tot=rows.reduce((s,r)=>s+r[1],0),max=rows[0][1];
   return rows.map(([c,v])=>{const b=budgetsOn?S.cfg.budgets[c]:0;const w=b?Math.min(100,v/b*100):v/max*100;
-    return`<div class="bar"><span class="nm">${esc(c)}</span><span class="vl">${eur(v)}</span><div class="track ${b&&v>b?'over':''}"><b style="width:${w.toFixed(1)}%"></b></div><span class="sub">${(v/tot*100).toFixed(0)} % de los gastos${b?` · presupuesto ${eur0(b)} (${v>b?'te pasas '+eur0(v-b):'quedan '+eur0(b-v)})`:''}</span>${b&&v>b?`<span class="sub neg" style="font-style:italic">${esc(jokeFor(c,v-b,hue(c+list[0].d.slice(0,7))))}</span>`:''}</div>`}).join('')
+    return`<div class="bar"><span class="nm">${esc(c)}</span><span class="vl">${eur(v)}</span><div class="track ${b&&v>b?'over':''}"><b style="width:${w.toFixed(1)}%"></b></div><span class="sub">${(v/tot*100).toFixed(0)} % de los gastos${b?` · presupuesto ${eur0(b)} (${v>b?'te pasas '+eur0(v-b):'quedan '+eur0(b-v)})`:''}</span>${b&&v>b?`<span class="sub neg" style="font-style:italic">${esc(jokeFor(c,v-b,b,c+'|'+list[0].d.slice(0,7),false))}</span>`:''}</div>`}).join('')
 }
 function txRow(t){return`<button class="row" data-act="edit-tx" data-id="${t.id}">${avatar(t.cat)}<span class="mid"><span class="t1" style="display:block">${esc(t.desc||t.cat)}</span><span class="t2" style="display:block">${esc(t.cat)} · ${dShort(t.d)}</span></span><span class="amt ${t.t==='i'?'pos':''}">${t.t==='i'?'+':'−'}${eur(t.amt)}</span></button>`}
 function emptyAll(){return`<div class="card empty"><b>Empieza apuntando tu primer movimiento</b>Pulsa el botón + para añadir un gasto o ingreso en pocos segundos.<br><br><button class="btn sm" data-act="demo">Probar con datos de ejemplo</button></div>`}
@@ -459,8 +479,9 @@ function saveTx(){
   if(!(amt>0)){toast('Escribe un importe válido');$('#f-amt').focus();return}if(!d){toast('Elige una fecha');return}
   const rec={id:f.id||uid(),t:f.t,amt:Math.round(amt*100)/100,cat:f.cat,desc:$('#f-desc').value.trim(),d};
   const i=S.tx.findIndex(x=>x.id===rec.id);i>=0?S.tx[i]=rec:S.tx.push(rec);
+  let jk=null;if(f.t==='e'){const o=overBudget(rec.cat,rec.d);if(o>0)jk=jokeFor(rec.cat,o,S.cfg.budgets[rec.cat],rec.cat+'|'+rec.d.slice(0,7),true)}
   ui.movMonth=d.slice(0,7);persist();closeSheet();render();toast(f.t==='e'?'Gasto guardado':'Ingreso guardado');
-  if(f.t==='e'){const o=overBudget(rec.cat,rec.d);if(o>0)bigToast(jokeFor(rec.cat,o))}
+  if(jk)bigToast(jk)
 }
 /* ---------- Escanear ticket (lectura de texto en el propio móvil) ---------- */
 const scanHtml=`<button class="btn block" type="button" data-act="scan">Escanear foto (ticket o movimientos del banco)</button><input id="f-scan" type="file" accept="image/*" multiple hidden><div class="hint" id="scan-st">Sube una foto de un ticket o una captura con varios movimientos y la app crea cada uno. La foto se lee en tu móvil y no se envía a ningún sitio.</div>`;
@@ -552,8 +573,9 @@ function saveMulti(){
   syncRows();const rows=ui.form.rows;let n=0,last='';
   rows.forEach(r=>{const amt=num(r.amtStr);if(!r.on||!(amt>0)||!r.d)return;S.tx.push({id:uid(),t:r.t,amt:Math.round(amt*100)/100,cat:r.cat,desc:(r.desc||'').trim(),d:r.d});n++;if(r.d>last)last=r.d});
   if(!n){toast('No hay movimientos válidos marcados');return}
+  let jk=null;for(const r of rows){if(!r.on||r.t!=='e')continue;const o=overBudget(r.cat,r.d);if(o>0){jk=jokeFor(r.cat,o,S.cfg.budgets[r.cat],r.cat+'|'+r.d.slice(0,7),true);break}}
   ui.movMonth=last.slice(0,7);persist();closeSheet();render();toast(n+(n===1?' movimiento guardado':' movimientos guardados'));
-  for(const r of rows){if(!r.on||r.t!=='e')continue;const o=overBudget(r.cat,r.d);if(o>0){bigToast(jokeFor(r.cat,o));break}}
+  if(jk)bigToast(jk)
 }
 let ocrBusy=false;
 async function scanTicket(files){

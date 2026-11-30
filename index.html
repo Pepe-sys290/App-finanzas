@@ -120,6 +120,16 @@ select.fld{appearance:none}
 .mini{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .mini>div{background:var(--surface2);border-radius:12px;padding:10px 12px;min-width:0}
 .mini .k{font-size:12px;color:var(--muted)} .mini .v{font:600 16px var(--f-num);overflow-wrap:anywhere}
+.perf{width:100%;height:auto;display:block;touch-action:pan-y;cursor:crosshair}
+.perf .ln{fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.perf .cp{fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:4 3}
+.tip{font-size:13px;min-height:40px;margin-bottom:4px;color:var(--muted)}
+.tip b{font-family:var(--f-num);color:var(--ink)} .tip b.pos{color:var(--inc)} .tip b.neg{color:var(--exp)}
+.donut{width:100%;max-width:270px;display:block;margin:0 auto}
+.donut circle{transition:stroke-width .15s,opacity .15s}
+.donut text{fill:var(--muted);font:500 12px var(--f-ui)}
+.sw{flex:none;width:14px;height:14px;border-radius:5px}
+.detail{border:2px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;background:var(--bg)}
 @media (prefers-reduced-motion:no-preference){.sheet>div{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.4}}}
 </style>
 </head>
@@ -160,7 +170,7 @@ const avatar=(name)=>`<span class="av" style="background:hsl(${hue(name)} 55% 46
 /* ---------- Estado ---------- */
 const defCfg=()=>({catsE:DEF_E.slice(),catsI:DEF_I.slice(),budgets:{},prices:{},snaps:[]});
 let S={tx:[],inv:[],cfg:defCfg()};
-const ui={tab:'home',sum:'week',weekRef:weekStart(today()),monthRef:today().slice(0,7),movMonth:today().slice(0,7),movType:'all',movCat:'',form:null,confirm:null};
+const ui={tab:'home',sum:'week',weekRef:weekStart(today()),monthRef:today().slice(0,7),movMonth:today().slice(0,7),movType:'all',movCat:'',invSel:null,invFilter:'',invType:'all',form:null,confirm:null};
 function normalize(o){o=o||{};const c=Object.assign(defCfg(),o.cfg||{});return{tx:Array.isArray(o.tx)?o.tx:[],inv:Array.isArray(o.inv)?o.inv:[],cfg:c}}
 
 /* ---------- Persistencia: db (privada por usuario) + copia local ---------- */
@@ -194,20 +204,22 @@ const monthRange=k=>[k+'-01',k+'-31'];
 const monthTx=k=>inRange(...monthRange(k));
 function byCat(l){const m={};l.filter(t=>t.t==='e').forEach(t=>m[t.cat]=(m[t.cat]||0)+t.amt);return Object.entries(m).sort((a,b)=>b[1]-a[1])}
 function positions(){
-  const ops=S.inv.slice().sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);const m={};const series=[];let totalCost=0;
+  const ops=S.inv.slice().sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);const m={};const series=[],vser=[];let totalCost=0;
   ops.forEach(o=>{const a=m[o.name]=m[o.name]||{name:o.name,shares:0,cost:0,realized:0,div:0,bought:0,sold:0};const before=a.cost;
     if(o.type==='buy'){a.shares+=o.shares;a.cost+=o.amt;a.bought+=o.amt}
     else if(o.type==='sell'){const avg=a.shares>0?a.cost/a.shares:0;const sh=Math.min(o.shares,a.shares);a.realized+=o.amt-avg*sh;a.cost-=avg*sh;a.shares-=sh;a.sold+=o.amt}
     else a.div+=o.amt;
     if(a.shares<1e-9){a.shares=0;a.cost=0}
-    totalCost+=a.cost-before;series.push({d:o.d,v:Math.max(0,totalCost)})});
+    totalCost+=a.cost-before;series.push({d:o.d,v:Math.max(0,totalCost)});
+    if(o.type!=='div'&&o.shares>0)a.last=o.amt/o.shares;
+    vser.push({d:o.d,v:Object.values(m).reduce((s,x)=>s+x.shares*(x.last||0),0)})});
   const list=Object.values(m).map(a=>{const p=S.cfg.prices[a.name];a.price=(p!=null&&isFinite(p))?p:null;a.value=a.price!=null?a.price*a.shares:null;a.unreal=a.value!=null&&a.shares>0?a.value-a.cost:0;a.total=a.realized+a.div+a.unreal;return a});
   const open=list.filter(a=>a.shares>0).sort((a,b)=>(b.value??b.cost)-(a.value??a.cost));
   const closed=list.filter(a=>a.shares===0);
   const invested=open.reduce((s,a)=>s+a.cost,0), value=open.reduce((s,a)=>s+(a.value??a.cost),0);
   const realized=list.reduce((s,a)=>s+a.realized,0), div=list.reduce((s,a)=>s+a.div,0), unreal=open.reduce((s,a)=>s+a.unreal,0);
   const unpriced=open.filter(a=>a.price==null).length;
-  return{open,closed,invested,value,realized,div,unreal,total:realized+div+unreal,unpriced,series,all:list};
+  return{open,closed,invested,value,realized,div,unreal,total:realized+div+unreal,unpriced,series,vser,all:list};
 }
 
 /* ---------- Gráficos ---------- */
@@ -220,20 +232,69 @@ function groupBars(items,h){
   return s+'</svg>'
 }
 const legendIE=`<div class="legend"><span><i style="background:var(--inc)"></i>Ingresos</span><span><i style="background:var(--exp)"></i>Gastos</span></div>`;
-function lineChart(series,snaps){
-  const W=340,H=170,pl=4,pr=6,pt=16,pb=22;const t0=series.length?pd(series[0].d).getTime():Date.now();let t1=Date.now();
-  snaps.forEach(p=>{const t=pd(p.d).getTime();if(t<t0&&false){}});
-  const span=Math.max(86400000,t1-t0);const max=Math.max(1,...series.map(p=>p.v),...snaps.map(p=>p.value))*1.1;
-  const X=t=>pl+(t-t0)/span*(W-pl-pr),Y=v=>H-pb-v/max*(H-pt-pb);
-  let d='';series.forEach((p,i)=>{const x=X(pd(p.d).getTime()),y=Y(p.v);d+=i===0?`M${x.toFixed(1)} ${Y(0).toFixed(1)}V${y.toFixed(1)}`:`H${x.toFixed(1)}V${y.toFixed(1)}`});
-  const last=series.length?series[series.length-1].v:0;d+=`H${X(t1).toFixed(1)}`;
-  const area=d+`V${Y(0).toFixed(1)}Z`;
-  const pts=snaps.map(p=>[X(Math.max(t0,pd(p.d).getTime())),Y(p.value)]);
-  let s=`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolución de la cartera"><line class="grid" x1="0" x2="${W}" y1="${pt}" y2="${pt}"/><line class="grid" x1="0" x2="${W}" y1="${H-pb}" y2="${H-pb}"/><text x="${pl}" y="${pt-4}">${eur0(max/1.1)}</text>`;
-  s+=`<path d="${area}" style="fill:var(--accent);opacity:.14"/><path d="${d}" style="fill:none;stroke:var(--accent);stroke-width:2"/>`;
-  if(pts.length){s+=`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" style="fill:none;stroke:var(--inc);stroke-width:2"/>`+pts.map(p=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.5" style="fill:var(--inc)"/>`).join('')}
-  s+=`<text x="${pl}" y="${H-6}">${series.length?dShort(series[0].d):''}</text><text x="${W-pr}" y="${H-6}" text-anchor="end">Hoy</text></svg>`;
-  return s
+const PAL=['#00b89c','#7570e6','#0a52b0','#00e5ff','#ffa000','#e5487a','#8bc34a','#b0703a','#607d8b','#d4a017'];
+const dLong=s=>pd(s).toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'}).replace(/\./g,'');
+let perfData=null;
+function perfSeries(P){
+  const t=today(),byD=new Map();
+  P.vser.forEach(p=>byD.set(p.d,p.v));
+  (S.cfg.snaps||[]).forEach(p=>byD.set(p.d,p.value));
+  byD.set(t,P.value);
+  const val=[...byD.entries()].sort((a,b)=>a[0]<b[0]?-1:1).map(([d,v])=>({d,v}));
+  const cap=[];P.series.forEach(p=>{if(cap.length&&cap[cap.length-1].d===p.d)cap[cap.length-1].v=p.v;else cap.push({d:p.d,v:p.v})});
+  if(cap.length&&cap[cap.length-1].d!==t)cap.push({d:t,v:cap[cap.length-1].v});
+  if(val.length===1)val.unshift({d:addDays(val[0].d,-1),v:val[0].v});
+  if(cap.length===1)cap.unshift({d:addDays(cap[0].d,-1),v:cap[0].v});
+  return{val,cap}
+}
+function perfChart(P){
+  const {val,cap}=perfSeries(P);
+  const W=340,H=200,pl=4,pr=4,pt=12,pb=22;
+  const t0=pd(val[0].d).getTime(),t1=pd(val[val.length-1].d).getTime(),span=Math.max(86400000,t1-t0);
+  const all=val.map(p=>p.v).concat(cap.map(p=>p.v)),lo=Math.min(...all),hi=Math.max(...all);
+  const padv=(hi-lo)*.12||hi*.1||1,ymin=Math.max(0,lo-padv),ymax=hi+padv;
+  const X=t=>pl+(t-t0)/span*(W-pl-pr),Y=v=>H-pb-(v-ymin)/(ymax-ymin)*(H-pt-pb);
+  let g='';for(let i=0;i<=4;i++){const y=pt+(H-pt-pb)*i/4;g+=`<line class="grid" x1="0" x2="${W}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/><text x="${pl}" y="${(y-3).toFixed(1)}">${eur0(ymax-(ymax-ymin)*i/4)}</text>`}
+  const vp=val.map((p,i)=>(i?'L':'M')+X(pd(p.d).getTime()).toFixed(1)+' '+Y(p.v).toFixed(1)).join('');
+  let cp='';cap.forEach((p,i)=>{const x=X(pd(p.d).getTime()).toFixed(1),y=Y(p.v).toFixed(1);cp+=i?`H${x}V${y}`:`M${x} ${y}`});
+  perfData={val,cap,t0,span,W,X,Y,pt,pb,H};
+  return`<div class="tip" id="pf-tip" aria-live="polite"></div><svg class="perf" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolución de la cartera">${g}<path class="cp" d="${cp}"/><path class="ln" d="${vp}"/><line id="pf-l" class="grid" y1="${pt}" y2="${H-pb}" style="stroke:var(--muted)" visibility="hidden"/><circle id="pf-c" r="4.5" style="fill:var(--accent);stroke:var(--surface);stroke-width:2" visibility="hidden"/><text x="${pl}" y="${H-6}">${dShort(val[0].d)} ${new Date(t0).getFullYear()}</text><text x="${W-pr}" y="${H-6}" text-anchor="end">Hoy</text></svg>`
+}
+function setTip(i){
+  const D=perfData;if(!D)return;const p=D.val[i];let c=0;D.cap.forEach(q=>{if(q.d<=p.d)c=q.v});
+  const x=D.X(pd(p.d).getTime()),y=D.Y(p.v);const l=$('#pf-l'),k=$('#pf-c'),t=$('#pf-tip');if(!t)return;
+  if(l){l.setAttribute('x1',x);l.setAttribute('x2',x);l.setAttribute('visibility','visible');k.setAttribute('cx',x);k.setAttribute('cy',y);k.setAttribute('visibility','visible')}
+  const r=p.v-c;t.innerHTML=`${dLong(p.d)} · valor <b>${eur(p.v)}</b> · invertido <b>${eur(c)}</b> · <b class="${r<0?'neg':'pos'}">${sgn(r)}</b>`
+}
+function perfMove(e){
+  const svg=e.target.closest&&e.target.closest('.perf');if(!svg||!perfData)return;
+  const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*perfData.W;let best=0,bd=1e9;
+  perfData.val.forEach((p,i)=>{const d=Math.abs(perfData.X(pd(p.d).getTime())-x);if(d<bd){bd=d;best=i}});setTip(best)
+}
+function donut(P,sel){
+  const open=P.open,tot=open.reduce((s,a)=>s+(a.value??a.cost),0)||1,R=70,C=2*Math.PI*R;let off=0;
+  const segs=open.map((a,i)=>{const v=a.value??a.cost,len=v/tot*C,on=sel===a.name;
+    const s=`<circle cx="100" cy="100" r="${R}" fill="none" stroke="${PAL[i%PAL.length]}" stroke-width="${on?38:30}" stroke-dasharray="${Math.max(.5,len-(open.length>1?2:0)).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" data-act="slice" data-n="${esc(a.name)}" tabindex="0" role="button" aria-label="${esc(a.name)}, ${(v/tot*100).toFixed(0)} %" style="cursor:pointer;opacity:${sel&&!on?.4:1}"/>`;off+=len;return s});
+  const a=open.find(x=>x.name===sel);
+  const center=a?`<text x="100" y="96" text-anchor="middle" style="font:600 12px var(--f-ui);fill:var(--ink)">${esc(a.name.length>14?a.name.slice(0,13)+'…':a.name)}</text><text x="100" y="117" text-anchor="middle" style="font:600 17px var(--f-num);fill:var(--ink)">${((a.value??a.cost)/tot*100).toFixed(1).replace('.',',')} %</text>`:`<text x="100" y="94" text-anchor="middle">Total</text><text x="100" y="117" text-anchor="middle" style="font:600 17px var(--f-num);fill:var(--ink)">${eur0(tot)}</text>`;
+  return`<svg viewBox="0 0 200 200" class="donut" role="group" aria-label="Reparto de la cartera"><g transform="rotate(-90 100 100)">${segs.join('')}</g>${center}</svg>`
+}
+function assetPanel(P,a){
+  const tot=P.open.reduce((s,x)=>s+(x.value??x.cost),0)||1,v=a.value??a.cost,col=PAL[P.open.indexOf(a)%PAL.length];
+  const ops=S.inv.filter(o=>o.name===a.name).sort((x,y)=>y.d.localeCompare(x.d)||y.id.localeCompare(x.id));
+  const sum=t=>ops.filter(o=>o.type===t);const tt=t=>sum(t).reduce((s,o)=>s+o.amt,0);
+  return`<div class="detail" style="border-color:${col}"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><span class="sw" style="background:${col}"></span><h2 style="margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(a.name)}</h2><button class="ib" data-act="slice" data-n="${esc(a.name)}" aria-label="Cerrar detalle">×</button></div>
+  <div class="kv"><span>Acciones que tienes</span><b class="num">${String(+a.shares.toFixed(4)).replace('.',',')}</b></div>
+  <div class="kv"><span>Valor actual</span><b class="num">${eur(v)}${a.value==null?' (a coste)':''}</b></div>
+  <div class="kv"><span>% de tu cartera</span><b class="num">${(v/tot*100).toFixed(1).replace('.',',')} %</b></div>
+  <div class="kv"><span>Precio medio de compra</span><b class="num">${a.shares>0?eur(a.cost/a.shares):'—'}</b></div>
+  <div class="kv"><span>Ganancia latente</span><b class="num ${a.unreal<0?'neg':''}">${a.value!=null?sgn(a.unreal):'—'}</b></div>
+  <div class="kv"><span>Ganancia realizada</span><b class="num ${a.realized<0?'neg':''}">${sgn(a.realized)}</b></div>
+  <div class="kv"><span>Dividendos</span><b class="num pos">${sgn(a.div)}</b></div>
+  <h3 style="margin-top:16px">Movimientos de ${esc(a.name)}</h3>
+  <div class="mini" style="margin-bottom:8px"><div><div class="k">Comprado (${sum('buy').length})</div><div class="v">${eur(tt('buy'))}</div></div><div><div class="k">Vendido (${sum('sell').length})</div><div class="v">${eur(tt('sell'))}</div></div></div>
+  ${ops.map(opRow).join('')}
+  <div class="two" style="margin-top:12px"><button class="btn sm" data-act="add-inv" data-n="${esc(a.name)}">+ Operación</button><button class="btn sm" data-act="open-prices">Actualizar precio</button></div></div>`
 }
 
 /* ---------- Vistas ---------- */
@@ -307,16 +368,28 @@ function opRow(o){const lab={buy:'Compra',sell:'Venta',div:'Dividendo'}[o.type];
 function vInv(){
   const P=positions();
   if(!S.inv.length)return`<div class="card empty"><b>Aún no tienes operaciones</b>Apunta compras, ventas y dividendos de tus acciones para ver cuánto tienes invertido y cuánto ganas o pierdes.<br><br><button class="btn primary" data-act="add-inv">Añadir primera operación</button></div>`;
-  const snaps=S.cfg.snaps||[];const tot=P.open.reduce((s,a)=>s+(a.value??a.cost),0)||1;
+  if(ui.invSel&&!P.open.some(a=>a.name===ui.invSel))ui.invSel=null;
+  const tot=P.open.reduce((s,a)=>s+(a.value??a.cost),0)||1,sel=P.open.find(a=>a.name===ui.invSel);
+  const names=[...new Set(S.inv.map(o=>o.name))].sort();
+  if(ui.invFilter&&!names.includes(ui.invFilter))ui.invFilter='';
+  let ops=S.inv.slice().sort((x,y)=>y.d.localeCompare(x.d)||y.id.localeCompare(x.id));
+  if(ui.invFilter)ops=ops.filter(o=>o.name===ui.invFilter);if(ui.invType!=='all')ops=ops.filter(o=>o.type===ui.invType);
+  const tb=ops.filter(o=>o.type==='buy').reduce((s,o)=>s+o.amt,0),ts=ops.filter(o=>o.type==='sell').reduce((s,o)=>s+o.amt,0),td=ops.filter(o=>o.type==='div').reduce((s,o)=>s+o.amt,0);
   return`<div class="card hero"><div class="lbl">Invertido ahora</div><div class="big">${eur(P.invested)}</div>
   <div class="pair"><div><div class="k">Valor estimado</div><div class="v">${eur(P.value)}</div></div><div><div class="k">Resultado total</div><div class="v ${P.total<0?'neg':'pos'}">${sgn(P.total)}</div></div></div>
   <div class="hint" style="margin-top:10px">${P.invested>0?`Rentabilidad sobre lo invertido: <b class="${P.total<0?'neg':'pos'}">${pct(P.total/P.invested*100)}</b>`:''}${P.unpriced?` · ${P.unpriced} sin precio actual (valoradas a coste)`:''}</div></div>
+  <div class="card"><h3>Evolución de la cartera</h3>${perfChart(P)}<div class="legend"><span><i style="background:var(--accent)"></i>Valor de la cartera</span><span><i style="background:var(--muted)"></i>Dinero invertido</span></div><div class="hint" style="margin-top:6px">Pasa el dedo por la gráfica para ver cada fecha. El valor entre operaciones se estima con el precio de tu última compra o venta; actualiza los precios para afinarlo.</div></div>
+  <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">Dónde está tu dinero</h3><button class="btn sm" data-act="open-prices">Actualizar precios</button></div>
+  ${P.open.length?`${donut(P,ui.invSel)}<div class="hint" style="text-align:center;margin:6px 0 10px">${sel?'':'Toca un trozo del gráfico para ver la empresa y sus movimientos.'}</div>
+  ${P.open.map((a,i)=>{const v=a.value??a.cost;return`<button class="row" data-act="slice" data-n="${esc(a.name)}"><span class="sw" style="background:${PAL[i%PAL.length]}"></span><span class="mid"><span class="t1" style="display:block">${esc(a.name)}</span><span class="t2" style="display:block">${String(+a.shares.toFixed(4)).replace('.',',')} acc. · ${eur(v)}</span></span><span style="text-align:right"><span class="amt" style="display:block">${(v/tot*100).toFixed(1).replace('.',',')} %</span><span class="t2 num ${a.unreal<0?'neg':a.value!=null?'pos':''}" style="display:block">${a.value!=null?sgn(a.unreal):'sin precio'}</span></span></button>`}).join('')}
+  ${sel?assetPanel(P,sel):''}`:`<div class="empty">No tienes posiciones abiertas.</div>`}
+  ${P.closed.length?`<h3 style="margin-top:16px">Posiciones cerradas</h3>`+P.closed.map(a=>`<button class="row" data-act="asset" data-n="${esc(a.name)}">${avatar(a.name)}<span class="mid"><span class="t1" style="display:block">${esc(a.name)}</span><span class="t2" style="display:block">Vendida del todo</span></span><span class="amt ${a.total<0?'neg':'pos'}">${sgn(a.total)}</span></button>`).join(''):''}</div>
   <div class="card"><h3>Cómo sale el resultado</h3><div class="kv"><span>Ganancia latente</span><b class="num ${P.unreal<0?'neg':''}">${sgn(P.unreal)}</b></div><div class="kv"><span>Ganancia realizada (ventas)</span><b class="num ${P.realized<0?'neg':''}">${sgn(P.realized)}</b></div><div class="kv"><span>Dividendos cobrados</span><b class="num pos">${sgn(P.div)}</b></div></div>
-  <div class="card"><h3>Evolución de la cartera</h3>${lineChart(P.series,snaps)}<div class="legend"><span><i style="background:var(--accent)"></i>Capital invertido</span>${snaps.length?`<span><i style="background:var(--inc)"></i>Valor (al actualizar precios)</span>`:''}</div>${snaps.length?'':`<div class="hint" style="margin-top:6px">Actualiza los precios de vez en cuando y aquí verás también el valor real de tu cartera.</div>`}</div>
-  <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0">Dónde está tu dinero</h3><button class="btn sm" data-act="open-prices">Actualizar precios</button></div>
-  ${P.open.length?P.open.map(a=>{const v=a.value??a.cost;return`<button class="row" data-act="asset" data-n="${esc(a.name)}" style="align-items:flex-start">${avatar(a.name)}<span class="mid"><span class="t1" style="display:block">${esc(a.name)}</span><span class="t2" style="display:block">${String(+a.shares.toFixed(4)).replace('.',',')} acc. · coste ${eur(a.cost)}</span><span class="track" style="display:block;margin-top:6px"><b style="width:${(v/tot*100).toFixed(1)}%"></b></span></span><span style="text-align:right"><span class="amt" style="display:block">${eur(v)}</span><span class="t2 num ${a.unreal<0?'neg':a.value!=null?'pos':''}" style="display:block">${a.value!=null?sgn(a.unreal):'sin precio'} · ${(v/tot*100).toFixed(0)} %</span></span></button>`}).join(''):`<div class="empty">No tienes posiciones abiertas.</div>`}
-  ${P.closed.length?`<h3 style="margin-top:14px">Cerradas</h3>`+P.closed.map(a=>`<button class="row" data-act="asset" data-n="${esc(a.name)}">${avatar(a.name)}<span class="mid"><span class="t1" style="display:block">${esc(a.name)}</span><span class="t2" style="display:block">Vendida del todo</span></span><span class="amt ${a.total<0?'neg':'pos'}">${sgn(a.total)}</span></button>`).join(''):''}</div>
-  <div class="card"><h3>Movimientos de inversión</h3>${S.inv.slice().sort((x,y)=>y.d.localeCompare(x.d)).map(opRow).join('')}</div>`
+  <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">Movimientos de inversión</h3><button class="btn sm" data-act="export" data-v="xlsx">Excel</button></div>
+  <div class="stack"><select class="fld" id="invco" aria-label="Filtrar por empresa"><option value="">Todas las empresas</option>${names.map(n=>`<option ${n===ui.invFilter?'selected':''}>${esc(n)}</option>`).join('')}</select>
+  <div class="seg">${[['all','Todo'],['buy','Compras'],['sell','Ventas'],['div','Dividendos']].map(([v,n])=>`<button data-act="inv-flt" data-v="${v}" class="${ui.invType===v?'on':''}">${n}</button>`).join('')}</div></div>
+  <div class="mini" style="margin:12px 0 4px"><div><div class="k">Comprado</div><div class="v">${eur(tb)}</div></div><div><div class="k">Vendido</div><div class="v">${eur(ts)}</div></div></div>
+  <div style="margin-top:6px">${ops.length?ops.map(opRow).join(''):`<div class="empty">No hay movimientos con este filtro.</div>`}</div></div>`
 }
 
 function vMore(){
@@ -325,7 +398,7 @@ function vMore(){
   return`<div class="card"><h3>Presupuesto mensual por categoría</h3><div class="hint">Verás una barra de progreso en el inicio y en el resumen mensual.</div>${bud}</div>
   <div class="card"><h3>Categorías</h3><div class="hint" style="margin-bottom:6px">Gastos</div><div class="chips">${catList(S.cfg.catsE,'e')}</div><div class="hint" style="margin:12px 0 6px">Ingresos</div><div class="chips">${catList(S.cfg.catsI,'i')}</div>
   <div class="two" style="margin-top:14px"><input class="fld" id="newcat" placeholder="Nueva categoría" maxlength="24"><select class="fld" id="newcat-t"><option value="e">de gasto</option><option value="i">de ingreso</option></select></div><button class="btn block" style="margin-top:10px" data-act="add-cat">Añadir categoría</button></div>
-  <div class="card"><h3>Copia de seguridad</h3><div class="hint" style="margin-bottom:10px">Tus datos se guardan en tu cuenta de Claude y también en este dispositivo. Descarga una copia cuando quieras.</div><div class="two"><button class="btn" data-act="export" data-v="csv">Movimientos CSV</button><button class="btn" data-act="export" data-v="json">Todo en JSON</button></div></div>
+  <div class="card"><h3>Copia de seguridad</h3><div class="hint" style="margin-bottom:10px">Tus datos se guardan en tu cuenta de Claude y también en este dispositivo. Descarga una copia cuando quieras.</div><div class="stack"><button class="btn primary" data-act="export" data-v="xlsx">Descargar Excel (.xlsx)</button><div class="two"><button class="btn" data-act="export" data-v="csv">Gastos CSV</button><button class="btn" data-act="export" data-v="json">Copia JSON</button></div></div><div class="hint" style="margin-top:8px">El Excel incluye tres hojas: gastos e ingresos, movimientos de inversión y posiciones.</div></div>
   <div class="card"><h3>Datos</h3><div class="stack"><button class="btn" data-act="demo">Cargar datos de ejemplo</button><button class="btn danger" data-act="wipe">${ui.confirm==='wipe'?'Pulsa otra vez para borrar TODO':'Borrar todos mis datos'}</button></div></div>`
 }
 
@@ -335,7 +408,7 @@ function render(){
   const y=window.scrollY;
   $('#app').innerHTML=`<div class="top"><h1>Cuentas Claras</h1><span class="sync" id="sync"><i></i><span></span></span></div>`+VIEWS[ui.tab]()+(ui.tab==='inv'&&S.inv.length?`<button class="fab" data-act="add-inv" aria-label="Añadir operación de inversión">+</button>`:ui.tab==='inv'?'':`<button class="fab" data-act="add-tx" aria-label="Añadir movimiento">+</button>`);
   $('#tabs').firstElementChild.innerHTML=TABS.map(([k,n,p])=>`<button data-act="nav" data-v="${k}" class="${ui.tab===k?'on':''}" ${ui.tab===k?'aria-current="page"':''}><svg viewBox="0 0 24 24">${p}</svg>${n}</button>`).join('');
-  setSync(syncState);window.scrollTo(0,y)
+  setSync(syncState);if(ui.tab==='inv'&&perfData&&$('#pf-tip'))setTip(perfData.val.length-1);window.scrollTo(0,y)
 }
 
 /* ---------- Hojas (formularios) ---------- */
@@ -365,11 +438,11 @@ function saveTx(){
   const i=S.tx.findIndex(x=>x.id===rec.id);i>=0?S.tx[i]=rec:S.tx.push(rec);
   ui.movMonth=d.slice(0,7);persist();closeSheet();render();toast(f.t==='e'?'Gasto guardado':'Ingreso guardado')
 }
-function openInv(id){
+function openInv(id,preset){
   const o=id?S.inv.find(x=>x.id===id):null;ui.form={kind:'inv',id:id||null,type:o?o.type:'buy'};
   const names=[...new Set(S.inv.map(x=>x.name))];
   openSheet(o?'Editar operación':'Nueva operación',`<div class="stack"><div class="seg" id="invseg"></div>
-  <input class="fld" id="i-name" list="names" placeholder="Acción (ej. Nvidia)" maxlength="40" autocomplete="off" value="${o?esc(o.name):''}"><datalist id="names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+  <input class="fld" id="i-name" list="names" placeholder="Acción (ej. Nvidia)" maxlength="40" autocomplete="off" value="${o?esc(o.name):esc(preset||'')}"><datalist id="names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
   <div class="two"><input class="fld" id="i-sh" inputmode="decimal" placeholder="Nº de acciones" aria-label="Número de acciones" value="${o&&o.shares?String(o.shares).replace('.',','):''}"><input class="fld" id="i-amt" inputmode="decimal" placeholder="Importe total €" aria-label="Importe total" value="${o?String(o.amt).replace('.',','):''}"></div>
   <div class="hint" id="i-hint"></div>
   <input class="fld" id="i-date" type="date" aria-label="Fecha" value="${o?o.d:today()}">
@@ -416,12 +489,23 @@ function demo(){
   S.cfg.prices={'Nvidia':149,'Coca-Cola':62.5};S.cfg.snaps=[{d:addDays(t,-40),value:1930,cost:1890},{d:addDays(t,-10),value:2380,cost:1990},{d:t,value:2551,cost:2080}];S.cfg.budgets={Restaurante:150,Ocio:80};
   persist();render();toast('Datos de ejemplo cargados')
 }
+function loadXLSX(){return window.XLSX?Promise.resolve(window.XLSX):new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=()=>window.XLSX?ok(window.XLSX):ko(new Error('xlsx'));s.onerror=()=>ko(new Error('red'));document.head.appendChild(s)})}
+function saveBlob(data,filename,type){const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)}
+function csvText(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"';return'﻿Fecha;Tipo;Categoría;Descripción;Importe\n'+S.tx.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(t=>[t.d,t.t==='e'?'Gasto':'Ingreso',q(t.cat),q(t.desc),String(t.amt).replace('.',',')].join(';')).join('\n')}
 async function exportData(kind){
-  let data,filename;
-  if(kind==='csv'){const q=v=>'"'+String(v).replace(/"/g,'""')+'"';data='Fecha,Tipo,Categoría,Descripción,Importe\n'+S.tx.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(t=>[t.d,t.t==='e'?'Gasto':'Ingreso',q(t.cat),q(t.desc),t.amt].join(',')).join('\n');filename='movimientos.csv'}
-  else{data=JSON.stringify(S,null,1);filename='cuentas-claras.json'}
-  try{const url=URL.createObjectURL(new Blob([kind==='csv'?'﻿'+data:data],{type:kind==='csv'?'text/csv;charset=utf-8':'application/json'}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Descarga lista')}
-  catch(e){try{await navigator.clipboard.writeText(data);toast('Copiado al portapapeles')}catch(_){toast('No se pudo exportar')}}
+  try{
+    if(kind==='xlsx'){
+      let X;try{X=await loadXLSX()}catch(e){toast('Sin conexión: descargo solo el CSV');saveBlob(csvText(),'movimientos.csv','text/csv;charset=utf-8');return}
+      const lab={buy:'Compra',sell:'Venta',div:'Dividendo'},wb=X.utils.book_new();
+      const add=(name,rows,cols)=>{const ws=rows.length?X.utils.json_to_sheet(rows):X.utils.aoa_to_sheet([cols]);ws['!cols']=cols.map(c=>({wch:Math.max(12,c.length+2)}));X.utils.book_append_sheet(wb,ws,name)};
+      add('Gastos e ingresos',S.tx.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(t=>({'Fecha':t.d,'Tipo':t.t==='e'?'Gasto':'Ingreso','Categoría':t.cat,'Descripción':t.desc,'Importe (€)':t.amt})),['Fecha','Tipo','Categoría','Descripción','Importe (€)']);
+      add('Inversiones',S.inv.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(o=>({'Fecha':o.d,'Operación':lab[o.type],'Empresa':o.name,'Acciones':o.type==='div'?'':o.shares,'Importe (€)':o.amt,'Precio por acción (€)':o.type!=='div'&&o.shares?+(o.amt/o.shares).toFixed(4):''})),['Fecha','Operación','Empresa','Acciones','Importe (€)','Precio por acción (€)']);
+      add('Posiciones',positions().all.map(a=>({'Empresa':a.name,'Acciones':+a.shares.toFixed(4),'Coste (€)':+a.cost.toFixed(2),'Precio actual (€)':a.price!=null?a.price:'','Valor (€)':a.value!=null?+a.value.toFixed(2):'','Ganancia latente (€)':a.value!=null?+a.unreal.toFixed(2):'','Ganancia realizada (€)':+a.realized.toFixed(2),'Dividendos (€)':+a.div.toFixed(2),'Resultado total (€)':+a.total.toFixed(2)})),['Empresa','Acciones','Coste (€)','Precio actual (€)','Valor (€)','Ganancia latente (€)','Ganancia realizada (€)','Dividendos (€)','Resultado total (€)']);
+      X.writeFile(wb,'cuentas-claras.xlsx');toast('Excel descargado');return}
+    if(kind==='csv'){saveBlob(csvText(),'movimientos.csv','text/csv;charset=utf-8')}
+    else saveBlob(JSON.stringify(S,null,1),'cuentas-claras.json','application/json');
+    toast('Descarga lista')
+  }catch(e){toast('No se pudo exportar')}
 }
 
 /* ---------- Eventos ---------- */
@@ -440,7 +524,9 @@ document.addEventListener('click',e=>{
     case'sum-mode':ui.sum=v;render();break;
     case'sum-prev':ui.sum==='week'?ui.weekRef=addDays(ui.weekRef,-7):ui.monthRef=addMonths(ui.monthRef,-1);render();break;
     case'sum-next':ui.sum==='week'?ui.weekRef=addDays(ui.weekRef,7):ui.monthRef=addMonths(ui.monthRef,1);render();break;
-    case'add-inv':openInv();break;case'edit-inv':closeSheet();openInv(el.dataset.id);break;
+    case'add-inv':closeSheet();openInv(undefined,el.dataset.n);break;
+    case'slice':ui.invSel=ui.invSel===el.dataset.n?null:el.dataset.n;render();break;
+    case'inv-flt':ui.invType=v;render();break;case'edit-inv':closeSheet();openInv(el.dataset.id);break;
     case'inv-type':setInvType(v);break;case'save-inv':saveInv();break;
     case'del-inv':if(ui.confirm!=='del'){ui.confirm='del';el.textContent='Pulsa otra vez para eliminar'}else{S.inv=S.inv.filter(x=>x.id!==ui.form.id);persist();closeSheet();render();toast('Operación eliminada')}break;
     case'open-prices':openPrices();break;case'save-prices':savePrices();break;
@@ -455,9 +541,12 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='movcat'){ui.movCat=t.value;render()}
+  else if(t.id==='invco'){ui.invFilter=t.value;render()}
   else if(t.dataset&&t.dataset.budget!==undefined){const v=num(t.value);if(v>0)S.cfg.budgets[t.dataset.budget]=v;else delete S.cfg.budgets[t.dataset.budget];persist();toast('Presupuesto guardado')}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet();if(e.key==='Enter'&&e.target.id==='f-amt')saveTx()});
+document.addEventListener('pointermove',perfMove);document.addEventListener('pointerdown',perfMove);
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.getAttribute&&e.target.getAttribute('data-act')==='slice'){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}
+  if(e.key==='Escape')closeSheet();if(e.key==='Enter'&&e.target.id==='f-amt')saveTx()});
 boot();
 if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();

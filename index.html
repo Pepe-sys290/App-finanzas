@@ -128,6 +128,7 @@ select.fld{appearance:none}
 .donut{width:100%;max-width:270px;display:block;margin:0 auto}
 .donut circle{transition:stroke-width .15s,opacity .15s}
 .donut text{fill:var(--muted);font:500 12px var(--f-ui)}
+.toast.big{white-space:normal;max-width:min(92vw,420px);text-align:center;border-radius:16px;line-height:1.35;bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 .mrow{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
 .mrow:first-child{border-top:0}
 .mk{flex:none;padding-top:10px} .mk input{width:20px;height:20px;accent-color:var(--accent)}
@@ -229,6 +230,21 @@ function positions(){
   return{open,closed,invested,value,realized,div,unreal,total:realized+div+unreal,unpriced,series,vser,all:list};
 }
 
+/* ---------- Frases cuando te pasas del presupuesto ---------- */
+const JOKES={
+  'Ocio':['Te has pasado {x}. ¡Deja de salir de fiesta, disfrutón!','{x} de más en ocio. ¡Deja de invitar a la novia!','{x} por encima en ocio… Como se nota la novia, ¿eh?','Te has pasado {x}. Tu sofá te echa de menos y tu cartera también.'],
+  'Restaurante':['{x} de más en restaurantes. ¿Seguro que no sabes cocinar?','Te has pasado {x}. Tu nevera pregunta si todavía existe.','{x} por encima. Como se nota la novia, ¿eh?','{x} de más: eso ya no es una cena, es una inversión.'],
+  'Supermercado':['{x} de más en el súper. ¿Estás haciendo acopio para el invierno?','Te has pasado {x}: ese carrito tenía vida propia.'],
+  'Transporte':['{x} de más en transporte. ¿Vas a dar la vuelta al mundo?','Te has pasado {x}. Andar es gratis, dicen.'],
+  'Compras':['{x} de más en compras. El carrito se vacía, tu cartera también.','Te has pasado {x}. ¿Era necesario? ¿Seguro?'],
+  'Suscripciones':['{x} de más en suscripciones. ¿De verdad lo ves todo?'],
+  'Viajes':['{x} de más en viajes. ¡Qué vida, pero qué cartera!'],
+  'Salud':['{x} de más en salud. Cuídate, pero cuida también la cartera.'],
+  '_':['Te has pasado {x} en {cat}. Respira y vuelve al presupuesto.','{x} de más en {cat}. Tu yo de fin de mes quiere hablar contigo.','Alerta de gasto: {x} por encima en {cat}.']};
+function jokeFor(cat,over,seed){const L=JOKES[cat]||JOKES._;const i=seed==null?Math.floor(Math.random()*L.length):seed%L.length;return L[i].replace('{x}',eur(over)).replace('{cat}',cat)}
+function overBudget(cat,d){const b=S.cfg.budgets[cat];if(!b)return 0;const k=d.slice(0,7);const tot=monthTx(k).filter(t=>t.t==='e'&&t.cat===cat).reduce((s,t)=>s+t.amt,0);return tot>b?tot-b:0}
+function bigToast(m){const t=document.createElement('div');t.className='toast big';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),5200)}
+
 /* ---------- Gráficos ---------- */
 function groupBars(items,h){
   const W=340,H=h||150,pt=16,pb=22,pl=4,pr=4,n=items.length,slot=(W-pl-pr)/n,bw=Math.max(3,Math.min(15,slot/2-2));
@@ -309,7 +325,7 @@ function catBars(list,budgetsOn){
   const rows=byCat(list);if(!rows.length)return`<div class="empty">Aún no hay gastos en este periodo.</div>`;
   const tot=rows.reduce((s,r)=>s+r[1],0),max=rows[0][1];
   return rows.map(([c,v])=>{const b=budgetsOn?S.cfg.budgets[c]:0;const w=b?Math.min(100,v/b*100):v/max*100;
-    return`<div class="bar"><span class="nm">${esc(c)}</span><span class="vl">${eur(v)}</span><div class="track ${b&&v>b?'over':''}"><b style="width:${w.toFixed(1)}%"></b></div><span class="sub">${(v/tot*100).toFixed(0)} % de los gastos${b?` · presupuesto ${eur0(b)} (${v>b?'te pasas '+eur0(v-b):'quedan '+eur0(b-v)})`:''}</span></div>`}).join('')
+    return`<div class="bar"><span class="nm">${esc(c)}</span><span class="vl">${eur(v)}</span><div class="track ${b&&v>b?'over':''}"><b style="width:${w.toFixed(1)}%"></b></div><span class="sub">${(v/tot*100).toFixed(0)} % de los gastos${b?` · presupuesto ${eur0(b)} (${v>b?'te pasas '+eur0(v-b):'quedan '+eur0(b-v)})`:''}</span>${b&&v>b?`<span class="sub neg" style="font-style:italic">${esc(jokeFor(c,v-b,hue(c+list[0].d.slice(0,7))))}</span>`:''}</div>`}).join('')
 }
 function txRow(t){return`<button class="row" data-act="edit-tx" data-id="${t.id}">${avatar(t.cat)}<span class="mid"><span class="t1" style="display:block">${esc(t.desc||t.cat)}</span><span class="t2" style="display:block">${esc(t.cat)} · ${dShort(t.d)}</span></span><span class="amt ${t.t==='i'?'pos':''}">${t.t==='i'?'+':'−'}${eur(t.amt)}</span></button>`}
 function emptyAll(){return`<div class="card empty"><b>Empieza apuntando tu primer movimiento</b>Pulsa el botón + para añadir un gasto o ingreso en pocos segundos.<br><br><button class="btn sm" data-act="demo">Probar con datos de ejemplo</button></div>`}
@@ -443,7 +459,8 @@ function saveTx(){
   if(!(amt>0)){toast('Escribe un importe válido');$('#f-amt').focus();return}if(!d){toast('Elige una fecha');return}
   const rec={id:f.id||uid(),t:f.t,amt:Math.round(amt*100)/100,cat:f.cat,desc:$('#f-desc').value.trim(),d};
   const i=S.tx.findIndex(x=>x.id===rec.id);i>=0?S.tx[i]=rec:S.tx.push(rec);
-  ui.movMonth=d.slice(0,7);persist();closeSheet();render();toast(f.t==='e'?'Gasto guardado':'Ingreso guardado')
+  ui.movMonth=d.slice(0,7);persist();closeSheet();render();toast(f.t==='e'?'Gasto guardado':'Ingreso guardado');
+  if(f.t==='e'){const o=overBudget(rec.cat,rec.d);if(o>0)bigToast(jokeFor(rec.cat,o))}
 }
 /* ---------- Escanear ticket (lectura de texto en el propio móvil) ---------- */
 const scanHtml=`<button class="btn block" type="button" data-act="scan">Escanear foto (ticket o movimientos del banco)</button><input id="f-scan" type="file" accept="image/*" multiple hidden><div class="hint" id="scan-st">Sube una foto de un ticket o una captura con varios movimientos y la app crea cada uno. La foto se lee en tu móvil y no se envía a ningún sitio.</div>`;
@@ -535,7 +552,8 @@ function saveMulti(){
   syncRows();const rows=ui.form.rows;let n=0,last='';
   rows.forEach(r=>{const amt=num(r.amtStr);if(!r.on||!(amt>0)||!r.d)return;S.tx.push({id:uid(),t:r.t,amt:Math.round(amt*100)/100,cat:r.cat,desc:(r.desc||'').trim(),d:r.d});n++;if(r.d>last)last=r.d});
   if(!n){toast('No hay movimientos válidos marcados');return}
-  ui.movMonth=last.slice(0,7);persist();closeSheet();render();toast(n+(n===1?' movimiento guardado':' movimientos guardados'))
+  ui.movMonth=last.slice(0,7);persist();closeSheet();render();toast(n+(n===1?' movimiento guardado':' movimientos guardados'));
+  for(const r of rows){if(!r.on||r.t!=='e')continue;const o=overBudget(r.cat,r.d);if(o>0){bigToast(jokeFor(r.cat,o));break}}
 }
 let ocrBusy=false;
 async function scanTicket(files){

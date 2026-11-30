@@ -420,7 +420,7 @@ function openTx(id){
   const t=id?S.tx.find(x=>x.id===id):null;
   ui.form={kind:'tx',id:id||null,t:t?t.t:'e',cat:t?t.cat:''};
   openSheet(t?'Editar movimiento':'Nuevo movimiento',`<div class="stack">
-  <div class="seg" id="txseg"><button data-act="tx-type" data-v="e" class="on e">Gasto</button><button data-act="tx-type" data-v="i">Ingreso</button></div>
+  ${t?'':scanHtml}<div class="seg" id="txseg"><button data-act="tx-type" data-v="e" class="on e">Gasto</button><button data-act="tx-type" data-v="i">Ingreso</button></div>
   <div class="amtbox"><input id="f-amt" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Importe" value="${t?String(t.amt).replace('.',','):''}"><span>€</span></div>
   <div class="chips" id="f-chips"></div>
   <input class="fld" id="f-desc" placeholder="Descripción (ej. Cena con amigos)" maxlength="80" autocomplete="off" value="${t?esc(t.desc):''}">
@@ -438,6 +438,58 @@ function saveTx(){
   const i=S.tx.findIndex(x=>x.id===rec.id);i>=0?S.tx[i]=rec:S.tx.push(rec);
   ui.movMonth=d.slice(0,7);persist();closeSheet();render();toast(f.t==='e'?'Gasto guardado':'Ingreso guardado')
 }
+/* ---------- Escanear ticket (lectura de texto en el propio móvil) ---------- */
+const scanHtml=`<button class="btn block" type="button" data-act="scan">Escanear ticket con una foto</button><input id="f-scan" type="file" accept="image/*" hidden><div class="hint" id="scan-st">La foto se lee en tu móvil y no se envía a ningún sitio.</div>`;
+const MERCH=[['Supermercado',/mercadona|carrefour|lidl|aldi|alcampo|eroski|consum|supercor|caprabo|bonpreu|hipercor|\bdia\b|supermerc/i],
+['Restaurante',/restaurante|cafeter|pizzer|burger|mcdonald|telepizza|kebab|taberna|cervecer|\bbar\b|brasa|panader|pasteler|starbucks/i],
+['Transporte',/repsol|cepsa|gasolin|\bbp\b|shell|galp|renfe|taxi|uber|cabify|parking|peaje|estaci[oó]n de servicio/i],
+['Salud',/farmacia|cl[ií]nica|dental|hospital|[oó]ptica|fisio/i],
+['Ocio',/\bcine|teatro|entrada|bolera|concierto|museo/i],
+['Suscripciones',/netflix|spotify|hbo|disney|prime video/i],
+['Compras',/zara|ikea|leroy|amazon|mediamarkt|decathlon|primark|h&m|el corte|fnac|bershka/i],
+['Viajes',/hotel|booking|ryanair|vueling|iberia|airbnb|aeropuerto/i],
+['Vivienda',/endesa|iberdrola|naturgy|alquiler|comunidad de propietarios/i]];
+const NUMRE=/\d{1,3}(?:[.\s]\d{3})*[.,]\d{2}(?!\d)|\d+[.,]\d{2}(?!\d)/g;
+function parseMoney(s){s=s.replace(/\s/g,'');const d=Math.max(s.lastIndexOf(','),s.lastIndexOf('.'));return parseFloat(s.slice(0,d).replace(/[.,]/g,'')+'.'+s.slice(d+1))}
+function ticketData(raw){
+  const lines=raw.split('\n').map(l=>l.replace(/(\d)\s*([.,])\s*(\d{2})(?!\d)/g,'$1$2$3').trim()).filter(Boolean);
+  const text=lines.join('\n');let amt=null,score=0;
+  lines.forEach(l=>{if(/sub\s?total|base|iva|cuota|entrega|cambio|descuento|desc\.|ahorro/i.test(l))return;
+    let s=0;if(/total/i.test(l))s+=2;if(/a pagar|l[ií]quido|percibir|neto/i.test(l))s+=1;if(/importe|tarjeta|efectivo|pagado/i.test(l))s+=1;if(!s)return;
+    const m=l.match(NUMRE);if(!m)return;const v=parseMoney(m[m.length-1]);if(v>0&&v<100000&&s>=score){score=s;amt=v}});
+  if(amt==null){let mx=0;lines.forEach(l=>{if(/cambio|entrega|iva|cuota|base/i.test(l))return;(l.match(NUMRE)||[]).forEach(n=>{const v=parseMoney(n);if(v>mx&&v<5000)mx=v})});if(mx>0)amt=mx}
+  let d=today();const dm=text.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+  if(dm){let dd=+dm[1],mm=+dm[2],yy=+dm[3];if(yy<100)yy+=2000;if(dd>=1&&dd<=31&&mm>=1&&mm<=12&&yy>=2000){const c=yy+'-'+pad(mm)+'-'+pad(dd);if(c<=addDays(today(),1))d=c}}
+  let shop='';for(const l of lines.slice(0,8)){const letters=(l.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ]/g)||[]).length;if(letters>=3&&letters/l.length>.5&&!/ticket|factura|cif|nif|tel[eé]fono|fecha|simplificada|gracias/i.test(l)){shop=l.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9&'.\- ]/g,'').trim().slice(0,40);break}}
+  if(shop&&shop===shop.toUpperCase())shop=shop.toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase());
+  shop=shop.replace(/[.\-\s]+$/,'');
+  let type='e',cat=null;
+  if(/n[oó]mina|transferencia recibida|\babono\b|ingreso/i.test(text)&&!/ticket/i.test(text)){type='i';cat=/n[oó]mina/i.test(text)?'Nómina':'Extra'}
+  else{const hit=MERCH.find(([c,re])=>re.test(text));if(hit)cat=hit[0]}
+  const list=type==='e'?S.cfg.catsE:S.cfg.catsI;if(!cat||!list.includes(cat))cat=list.includes('Otros')?'Otros':list[0];
+  return{amt,d,shop,type,cat}
+}
+function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js';s.onload=ok;s.onerror=()=>ko(new Error('red'));document.head.appendChild(s)})}
+async function prepImage(file){const b=await createImageBitmap(file);const sc=Math.min(1,1800/Math.max(b.width,b.height));const c=document.createElement('canvas');c.width=Math.round(b.width*sc);c.height=Math.round(b.height*sc);const x=c.getContext('2d');try{x.filter='grayscale(1) contrast(1.4)'}catch(e){}x.drawImage(b,0,0,c.width,c.height);return c}
+let ocrBusy=false;
+async function scanTicket(file){
+  if(ocrBusy)return;ocrBusy=true;const say=m=>{const e=$('#scan-st');if(e)e.textContent=m};
+  try{
+    say('Cargando el lector (solo tarda la primera vez)…');
+    try{await loadTess()}catch(e){say('Necesito conexión la primera vez para cargar el lector. Rellena los datos a mano.');return}
+    say('Preparando la imagen…');const cv=await prepImage(file);
+    const w=await Tesseract.createWorker('spa',1,{logger:m=>{if(m.status==='recognizing text')say('Leyendo ticket… '+Math.round(m.progress*100)+' %');else if(m.status&&m.status.indexOf('loading')===0)say('Cargando idioma…')}});
+    const r=await w.recognize(cv);await w.terminate();
+    if(!ui.form||ui.form.kind!=='tx'||!$('#f-amt'))return;
+    const t=ticketData(r.data.text||'');
+    ui.form.cat=t.cat;setTxType(t.type,true);
+    if(t.amt!=null)$('#f-amt').value=String(t.amt.toFixed(2)).replace('.',',');
+    if(t.shop)$('#f-desc').value=t.shop;$('#f-date').value=t.d;
+    say(t.amt!=null?`Leído: ${eur(t.amt)} · ${dShort(t.d)}${t.shop?' · '+t.shop:''}. Revisa los datos antes de guardar.`:'No encontré el importe. Escríbelo tú; el resto está rellenado.')
+  }catch(e){say('No pude leer la foto. Rellena los datos a mano.')}
+  finally{ocrBusy=false}
+}
+
 function openInv(id,preset){
   const o=id?S.inv.find(x=>x.id===id):null;ui.form={kind:'inv',id:id||null,type:o?o.type:'buy'};
   const names=[...new Set(S.inv.map(x=>x.name))];
@@ -514,7 +566,8 @@ document.addEventListener('click',e=>{
   switch(a){
     case'nav':ui.tab=v;ui.confirm=null;render();window.scrollTo(0,0);break;
     case'close':closeSheet();break;
-    case'add-tx':openTx();break;case'edit-tx':openTx(el.dataset.id);break;
+    case'add-tx':openTx();break;
+    case'scan':{const i=$('#f-scan');i&&i.click();break}case'edit-tx':openTx(el.dataset.id);break;
     case'tx-type':setTxType(v);break;
     case'pick-cat':ui.form.cat=el.dataset.c;$('#f-chips').innerHTML=chipsHtml(ui.form.t,ui.form.cat);break;
     case'save-tx':saveTx();break;
@@ -542,6 +595,7 @@ document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='movcat'){ui.movCat=t.value;render()}
   else if(t.id==='invco'){ui.invFilter=t.value;render()}
+  else if(t.id==='f-scan'&&t.files&&t.files[0]){const fl=t.files[0];t.value='';scanTicket(fl)}
   else if(t.dataset&&t.dataset.budget!==undefined){const v=num(t.value);if(v>0)S.cfg.budgets[t.dataset.budget]=v;else delete S.cfg.budgets[t.dataset.budget];persist();toast('Presupuesto guardado')}
 });
 document.addEventListener('pointermove',perfMove);document.addEventListener('pointerdown',perfMove);

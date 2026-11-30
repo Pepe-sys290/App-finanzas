@@ -128,6 +128,13 @@ select.fld{appearance:none}
 .donut{width:100%;max-width:270px;display:block;margin:0 auto}
 .donut circle{transition:stroke-width .15s,opacity .15s}
 .donut text{fill:var(--muted);font:500 12px var(--f-ui)}
+.mrow{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
+.mrow:first-child{border-top:0}
+.mk{flex:none;padding-top:10px} .mk input{width:20px;height:20px;accent-color:var(--accent)}
+.mbody{flex:1;min-width:0;display:grid;gap:8px}
+.mtop{display:flex;align-items:center;gap:8px}
+.mtop .hint{min-width:0;font-size:11.5px}
+.mbody .fld{padding:9px 10px}
 .sw{flex:none;width:14px;height:14px;border-radius:5px}
 .detail{border:2px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;background:var(--bg)}
 @media (prefers-reduced-motion:no-preference){.sheet>div{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.4}}}
@@ -439,7 +446,7 @@ function saveTx(){
   ui.movMonth=d.slice(0,7);persist();closeSheet();render();toast(f.t==='e'?'Gasto guardado':'Ingreso guardado')
 }
 /* ---------- Escanear ticket (lectura de texto en el propio móvil) ---------- */
-const scanHtml=`<button class="btn block" type="button" data-act="scan">Escanear ticket con una foto</button><input id="f-scan" type="file" accept="image/*" hidden><div class="hint" id="scan-st">La foto se lee en tu móvil y no se envía a ningún sitio.</div>`;
+const scanHtml=`<button class="btn block" type="button" data-act="scan">Escanear foto (ticket o movimientos del banco)</button><input id="f-scan" type="file" accept="image/*" multiple hidden><div class="hint" id="scan-st">Sube una foto de un ticket o una captura con varios movimientos y la app crea cada uno. La foto se lee en tu móvil y no se envía a ningún sitio.</div>`;
 const MERCH=[['Supermercado',/mercadona|carrefour|lidl|aldi|alcampo|eroski|consum|supercor|caprabo|bonpreu|hipercor|\bdia\b|supermerc/i],
 ['Restaurante',/restaurante|cafeter|pizzer|burger|mcdonald|telepizza|kebab|taberna|cervecer|\bbar\b|brasa|panader|pasteler|starbucks/i],
 ['Transporte',/repsol|cepsa|gasolin|\bbp\b|shell|galp|renfe|taxi|uber|cabify|parking|peaje|estaci[oó]n de servicio/i],
@@ -467,21 +474,87 @@ function ticketData(raw){
   if(/n[oó]mina|transferencia recibida|\babono\b|ingreso/i.test(text)&&!/ticket/i.test(text)){type='i';cat=/n[oó]mina/i.test(text)?'Nómina':'Extra'}
   else{const hit=MERCH.find(([c,re])=>re.test(text));if(hit)cat=hit[0]}
   const list=type==='e'?S.cfg.catsE:S.cfg.catsI;if(!cat||!list.includes(cat))cat=list.includes('Otros')?'Otros':list[0];
-  return{amt,d,shop,type,cat}
+  return{amt,d,shop,type,cat,hasTotal:score>=2}
 }
 function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js';s.onload=ok;s.onerror=()=>ko(new Error('red'));document.head.appendChild(s)})}
 async function prepImage(file){const b=await createImageBitmap(file);const sc=Math.min(1,1800/Math.max(b.width,b.height));const c=document.createElement('canvas');c.width=Math.round(b.width*sc);c.height=Math.round(b.height*sc);const x=c.getContext('2d');try{x.filter='grayscale(1) contrast(1.4)'}catch(e){}x.drawImage(b,0,0,c.width,c.height);return c}
+/* --- Varios movimientos en una foto (extracto o capturas del banco) --- */
+const MONTHS=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+function mkDate(dd,mm,yy){const now=new Date();let y=yy==null?now.getFullYear():(yy<100?2000+yy:yy);if(dd<1||dd>31||mm<1||mm>12||y<2000)return null;let d=y+'-'+pad(mm)+'-'+pad(dd);if(yy==null&&d>addDays(today(),1))d=(y-1)+'-'+pad(mm)+'-'+pad(dd);return d>addDays(today(),1)?null:d}
+function findDate(l){
+  let m;
+  if(m=l.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/)){const d=mkDate(+m[1],+m[2],+m[3]);if(d)return{d,rest:l.replace(m[0],' ')}}
+  if(m=l.match(/\b(\d{1,2})\/(\d{1,2})\b(?!\s*[\/\d])/)){const d=mkDate(+m[1],+m[2],null);if(d)return{d,rest:l.replace(m[0],' ')}}
+  if(m=l.match(/\b(\d{1,2})\s*(?:de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-záéíóú]*\.?(?:\s*(?:de\s*)?(\d{4}))?/i)){const d=mkDate(+m[1],MONTHS.indexOf(m[2].toLowerCase())+1,m[3]?+m[3]:null);if(d)return{d,rest:l.replace(m[0],' ')}}
+  if(/^\s*(hoy|ayer)\b/i.test(l)){return{d:/^\s*hoy/i.test(l)?today():addDays(today(),-1),rest:l.replace(/^\s*(hoy|ayer)\b/i,' ')}}
+  return{d:null,rest:l}
+}
+const SKIPRE=/saldo|disponible|l[ií]mite|iban|\bbalance\b|total gastos|total ingresos|resumen/i;
+const AMTCLEAN=new RegExp('[+\\-−–—]?\\s*(?:'+NUMRE.source+')\\s*(?:€|eur\\b)?','gi');
+function parseMovs(raw){
+  const lines=raw.split('\n').map(l=>l.replace(/(\d)\s*([.,])\s*(\d{2})(?!\d)/g,'$1$2$3').replace(/\s+/g,' ').trim()).filter(Boolean);
+  const out=[];let cur=null,prev='';
+  for(const l of lines){
+    if(SKIPRE.test(l)){prev='';continue}
+    const f=findDate(l),rest=f.rest;
+    const re=new RegExp(NUMRE.source,'g');const am=[];let m;
+    while((m=re.exec(rest))){const ch=rest.slice(0,m.index).replace(/\s+$/,'').slice(-1);const v=parseMoney(m[0]);if(v>0&&v<1000000)am.push({v,neg:/[-−–—]/.test(ch),pos:ch==='+'})}
+    const letters=s=>(s.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ]/g)||[]).length;
+    if(!am.length){if(f.d){cur=f.d}if(letters(rest)>=3&&!f.d)prev=rest.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9&'.\- ]/g,' ').replace(/\s+/g,' ').trim();continue}
+    if(f.d)cur=f.d;
+    let desc=rest.replace(AMTCLEAN,' ').replace(/[€|]+/g,' ').replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9&'.\- ]/g,' ').replace(/\s+/g,' ').trim().replace(/^[.\-\s]+|[.\-\s]+$/g,'');
+    if(letters(desc)<3)desc=prev;
+    prev='';
+    if(desc&&desc===desc.toUpperCase())desc=desc.toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase());
+    const a=am[0];let t='e',guess=false;
+    if(a.neg)t='e';else if(a.pos)t='i';else if(/n[oó]mina|transferencia recibida|\babono\b|ingreso|devoluci[oó]n|reintegro a favor/i.test(desc+' '+l))t='i';else guess=true;
+    let cat=null;if(t==='i')cat=/n[oó]mina/i.test(desc)?'Nómina':'Extra';else{const h=MERCH.find(([c,rx])=>rx.test(desc));if(h)cat=h[0]}
+    const list=t==='e'?S.cfg.catsE:S.cfg.catsI;if(!cat||!list.includes(cat))cat=list.includes('Otros')?'Otros':list[0];
+    out.push({t,amt:a.v,desc:desc.slice(0,60),cat,d:cur||today(),guess,signed:a.neg||a.pos})
+  }
+  return out
+}
+function mRowHtml(r,i){
+  const cats=(r.t==='e'?S.cfg.catsE:S.cfg.catsI).map(c=>`<option ${c===r.cat?'selected':''}>${esc(c)}</option>`).join('');
+  return`<div class="mrow" data-i="${i}"><label class="mk"><input type="checkbox" data-m="on" ${r.on?'checked':''} aria-label="Incluir movimiento ${i+1}"></label><div class="mbody">
+  <div class="mtop"><button type="button" class="chip ${r.t==='e'?'on':''}" data-act="m-type" data-i="${i}" style="${r.t==='i'?'background:var(--inc);color:#fff':''}">${r.t==='e'?'Gasto':'Ingreso'}</button><span class="hint">${r.dup?'Posible duplicado':r.guess?'Revisa si es gasto o ingreso':''}</span><input class="fld" data-m="amt" inputmode="decimal" aria-label="Importe" value="${esc(r.amtStr)}" style="width:110px;margin-left:auto;text-align:right"></div>
+  <input class="fld" data-m="desc" placeholder="Descripción" maxlength="80" aria-label="Descripción" value="${esc(r.desc)}">
+  <div class="two"><select class="fld" data-m="cat" aria-label="Categoría">${cats}</select><input class="fld" type="date" data-m="d" aria-label="Fecha" value="${r.d}"></div></div></div>`
+}
+function syncRows(){
+  const rows=ui.form&&ui.form.rows;if(!rows)return;
+  document.querySelectorAll('.mrow').forEach(el=>{const r=rows[+el.dataset.i];if(!r)return;const g=k=>el.querySelector('[data-m="'+k+'"]');
+    r.on=g('on').checked;r.amtStr=g('amt').value;r.desc=g('desc').value;r.cat=g('cat').value;r.d=g('d').value})
+}
+function openMulti(rows){
+  rows.forEach(r=>{r.amtStr=String(r.amt.toFixed(2)).replace('.',',');r.dup=S.tx.some(x=>x.d===r.d&&x.t===r.t&&Math.abs(x.amt-r.amt)<.005);r.on=!r.dup});
+  ui.form={kind:'multi',rows};
+  openSheet('Movimientos detectados',`<div class="hint" style="margin-bottom:10px">Encontré <b>${rows.length}</b> movimientos. Corrige lo que haga falta y desmarca los que no quieras. Los duplicados vienen desmarcados.</div><div id="m-list">${rows.map(mRowHtml).join('')}</div><button class="btn primary block" style="margin-top:12px" data-act="m-save">Guardar seleccionados</button>`)
+}
+function saveMulti(){
+  syncRows();const rows=ui.form.rows;let n=0,last='';
+  rows.forEach(r=>{const amt=num(r.amtStr);if(!r.on||!(amt>0)||!r.d)return;S.tx.push({id:uid(),t:r.t,amt:Math.round(amt*100)/100,cat:r.cat,desc:(r.desc||'').trim(),d:r.d});n++;if(r.d>last)last=r.d});
+  if(!n){toast('No hay movimientos válidos marcados');return}
+  ui.movMonth=last.slice(0,7);persist();closeSheet();render();toast(n+(n===1?' movimiento guardado':' movimientos guardados'))
+}
 let ocrBusy=false;
-async function scanTicket(file){
+async function scanTicket(files){
   if(ocrBusy)return;ocrBusy=true;const say=m=>{const e=$('#scan-st');if(e)e.textContent=m};
   try{
     say('Cargando el lector (solo tarda la primera vez)…');
     try{await loadTess()}catch(e){say('Necesito conexión la primera vez para cargar el lector. Rellena los datos a mano.');return}
-    say('Preparando la imagen…');const cv=await prepImage(file);
-    const w=await Tesseract.createWorker('spa',1,{logger:m=>{if(m.status==='recognizing text')say('Leyendo ticket… '+Math.round(m.progress*100)+' %');else if(m.status&&m.status.indexOf('loading')===0)say('Cargando idioma…')}});
-    const r=await w.recognize(cv);await w.terminate();
+    let idx=0;const n=files.length;
+    const w=await Tesseract.createWorker('spa',1,{logger:m=>{if(m.status==='recognizing text')say(`Leyendo foto ${idx+1} de ${n}… `+Math.round(m.progress*100)+' %');else if(m.status&&m.status.indexOf('loading')===0)say('Cargando idioma…')}});
+    const texts=[];
+    for(idx=0;idx<n;idx++){say(`Preparando foto ${idx+1} de ${n}…`);const cv=await prepImage(files[idx]);const r=await w.recognize(cv);texts.push(r.data.text||'')}
+    await w.terminate();
     if(!ui.form||ui.form.kind!=='tx'||!$('#f-amt'))return;
-    const t=ticketData(r.data.text||'');
+    const all=texts.join('\n'),one=ticketData(all);
+    const seen=new Set(),movs=[];
+    texts.forEach(tx=>{const batch=parseMovs(tx).filter(m=>{const k=m.d+'|'+m.amt+'|'+m.desc.toLowerCase();return!seen.has(k)});batch.forEach(m=>seen.add(m.d+'|'+m.amt+'|'+m.desc.toLowerCase()));movs.push(...batch)});
+    const signed=movs.filter(m=>m.signed).length;
+    if(movs.length>=2&&(signed>=2||!one.hasTotal)){openMulti(movs);return}
+    const t=movs.length===1&&!one.hasTotal&&one.amt==null?{amt:movs[0].amt,d:movs[0].d,shop:movs[0].desc,type:movs[0].t,cat:movs[0].cat}:one;
     ui.form.cat=t.cat;setTxType(t.type,true);
     if(t.amt!=null)$('#f-amt').value=String(t.amt.toFixed(2)).replace('.',',');
     if(t.shop)$('#f-desc').value=t.shop;$('#f-date').value=t.d;
@@ -567,7 +640,9 @@ document.addEventListener('click',e=>{
     case'nav':ui.tab=v;ui.confirm=null;render();window.scrollTo(0,0);break;
     case'close':closeSheet();break;
     case'add-tx':openTx();break;
-    case'scan':{const i=$('#f-scan');i&&i.click();break}case'edit-tx':openTx(el.dataset.id);break;
+    case'scan':{const i=$('#f-scan');i&&i.click();break}
+    case'm-type':{syncRows();const r=ui.form.rows[+el.dataset.i];r.t=r.t==='e'?'i':'e';r.guess=false;const l=r.t==='e'?S.cfg.catsE:S.cfg.catsI;if(!l.includes(r.cat))r.cat=l.includes('Otros')?'Otros':l[0];$('#m-list').innerHTML=ui.form.rows.map(mRowHtml).join('');break}
+    case'm-save':saveMulti();break;case'edit-tx':openTx(el.dataset.id);break;
     case'tx-type':setTxType(v);break;
     case'pick-cat':ui.form.cat=el.dataset.c;$('#f-chips').innerHTML=chipsHtml(ui.form.t,ui.form.cat);break;
     case'save-tx':saveTx();break;
@@ -595,7 +670,7 @@ document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='movcat'){ui.movCat=t.value;render()}
   else if(t.id==='invco'){ui.invFilter=t.value;render()}
-  else if(t.id==='f-scan'&&t.files&&t.files[0]){const fl=t.files[0];t.value='';scanTicket(fl)}
+  else if(t.id==='f-scan'&&t.files&&t.files[0]){const fl=Array.from(t.files);t.value='';scanTicket(fl)}
   else if(t.dataset&&t.dataset.budget!==undefined){const v=num(t.value);if(v>0)S.cfg.budgets[t.dataset.budget]=v;else delete S.cfg.budgets[t.dataset.budget];persist();toast('Presupuesto guardado')}
 });
 document.addEventListener('pointermove',perfMove);document.addEventListener('pointerdown',perfMove);
